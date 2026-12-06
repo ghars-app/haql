@@ -1,6 +1,6 @@
 /* دفتر الحقل — service worker: يخلي التطبيق يفتح ويشتغل بدون إنترنت */
-const CACHE = 'haql-v2';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
+const CACHE = 'haql-v3';
+const ASSETS = ['./', './index.html', './styles.css?v=2', './app.js?v=2', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', function(e){
