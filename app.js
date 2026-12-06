@@ -842,7 +842,7 @@ function boot(){
   window.addEventListener('offline', upd);
   upd();
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('sw.js').then(()=>{}).catch(()=>{});
+    navigator.serviceWorker.register('sw.js?v=4').then(()=>{}).catch(()=>{});
   }
   if(location.hash==='#/backup') showInstall();
   window.addEventListener('hashchange', function(){
