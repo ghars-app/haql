@@ -1,5 +1,5 @@
 /* دفتر الحقل — service worker: يخلي التطبيق يفتح ويشتغل بدون إنترنت */
-const CACHE = 'haql-v1';
+const CACHE = 'haql-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
@@ -18,7 +18,6 @@ self.addEventListener('fetch', function(e){
   const req = e.request;
   if(req.method !== 'GET') return;
   const url = new URL(req.url);
-  if(url.location && false) return;
   if(url.origin !== location.origin) return;
   e.respondWith(
     caches.match(req, {ignoreSearch:true}).then(function(hit){
