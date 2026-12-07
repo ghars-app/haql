@@ -19,7 +19,7 @@ const SUG = {
 
 /* ---------- التخزين ---------- */
 function blank(){
-  return { v:1, farms:[], plots:[], ops:[], workers:[], att:[], pay:[], items:[], moves:[], expenses:[], meta:{created:new Date().toISOString()} };
+  return { v:1, farms:[], plots:[], ops:[], workers:[], att:[], pay:[], items:[], moves:[], expenses:[], tasks:[], done:[], meta:{created:new Date().toISOString()} };
 }
 function loadDB(){
   try{
@@ -67,7 +67,7 @@ function itemName(id){ const i=byId(DB.items,id); return i?i.name:''; }
 
 /* أرصدة */
 function workerDues(wid){
-  const earned = sum(DB.att.filter(a=>a.workerId===wid), 'wage');
+  const earned = sum(DB.att.filter(a=>a.workerId===wid), 'wage') + sum(DB.done.filter(d=>d.workerId===wid), 'wage');
   const paid = sum(DB.pay.filter(p=>p.workerId===wid), 'amount');
   return earned - paid;
 }
@@ -137,7 +137,7 @@ function openForm(cfg){
   });
   if(cfg.onDelete){
     $('#sheet').querySelector('[data-act="formDelete"]').addEventListener('click', ()=>{
-      if(confirm('متأكد إنك عايز تحذف؟ مفيش رجوع بعد كده.')) cfg.onDelete();
+      askConfirm('متأكد إنك عايز تحذف؟ مفيش رجوع بعد كده.', cfg.onDelete, 'أيوه، احذف');
     });
   }
 }
@@ -215,6 +215,7 @@ function vHome(){
   const spent=sum(DB.expenses.filter(x=>monthKey(x.date)===mk),'amount')+sum(DB.ops.filter(o=>monthKey(o.date)===mk),'cost');
   const low=DB.items.filter(i=>i.min!=='' && i.min!=null && stockQty(i.id)<=+i.min);
   const dues=DB.workers.map(w=>({w:w,b:workerDues(w.id)})).filter(x=>x.b>0.009);
+  const openTasks=DB.tasks.filter(t=>taskStatus(t)!=='done');
   const recent=DB.ops.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,5);
   let h='';
   h+='<div class="stats">'
@@ -236,10 +237,11 @@ function vHome(){
       +'<button class="btn primary wide" data-act="addFarm">ضيف أول مزرعة</button>'
       +'<div class="hint">كل حاجة بتتحفظ على جهازك انت بس، والتطبيق بيشتغل بدون إنترنت.</div></div>';
   }
-  if(low.length || dues.length){
+  if(low.length || dues.length || openTasks.length){
     let al='';
     low.forEach(i=>{ al+='<div class="kv"><span>'+esc(i.name)+' في المخزن</span><b class="badge warn">'+stockQty(i.id)+' '+(i.unit||'')+'</b></div>'; });
     dues.forEach(x=>{ al+='<div class="kv"><span>مستحق لـ '+esc(x.w.name)+'</span><b>'+money(x.b)+' ج.م</b></div>'; });
+    openTasks.forEach(t=>{ al+='<div class="kv"><span>مهمة مفتوحة: '+esc(t.title)+'</span><b>'+esc(((byId(DB.workers,t.workerId)||{}).name)||'')+'</b></div>'; });
     h+='<div class="card"><div class="sec-h" style="margin-bottom:6px"><h2>محتاج نظرة</h2></div>'+al+'</div>';
   }
   h+='<div class="sec-h"><h2>آخر العمليات</h2><button data-act="go" data-route="ops">الكل</button></div>';
@@ -300,11 +302,12 @@ function vWorkers(){
     const days=DB.att.filter(a=>a.workerId===w.id).length;
     return '<button class="row" data-act="openWorker" data-id="'+w.id+'">'
       +'<div class="row-main"><div class="row-title">'+esc(w.name)+'</div>'
-      +'<div class="row-sub">'+esc(w.wage? money(w.wage)+' ج.م/يوم' : 'من غير أجر محدد')
+      +'<div class="row-sub">'+esc((w.type==='fixed'? 'ثابت' : 'باليومية')+(w.wage? ' · '+money(w.wage)+' ج.م/يوم' : ' · من غير أجر محدد'))
       +esc(days? ' · '+days+' يوم مسجل':'')+'</div></div>'
       +(b>0.009? '<div class="row-end">'+money(b)+' ج.م</div>' : '<div class="row-end muted" style="font-weight:400">مسدد</div>')
       +'</button>';
   }).join('')+'</div>';
+  h+='<div style="height:16px"></div>'+tasksSection();
   if(todayRows.length){
     h+='<div class="day-h">حضور النهاردة</div><div class="rows">'+todayRows.map(attRow).join('')+'</div>';
   }
@@ -316,6 +319,7 @@ function openWorker(id){
   const pay=DB.pay.filter(p=>p.workerId===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const b=workerDues(id);
   let html=sheetHead(w.name);
+  html+='<div class="kv"><span>نوع العامل</span><b>'+(w.type==='fixed'? 'ثابت':'باليومية (متغير)')+'</b></div>';
   html+='<div class="kv"><span>أجر اليوم</span><b>'+(w.wage? money(w.wage)+' ج.م':'—')+'</b></div>';
   html+='<div class="kv"><span>المستحق له</span><b>'+(b>0.009? money(b)+' ج.م':'مسدد')+'</b></div>';
   if(w.phone) html+='<div class="kv"><span>تليفون</span><b dir="ltr">'+esc(w.phone)+'</b></div>';
@@ -585,9 +589,10 @@ function payForm(existing, opts){
 function workerForm(existing){
   openForm({
     title: existing? 'تعديل العامل' : 'عامل جديد',
-    values: existing || {},
+    values: existing || {type:'daily'},
     fields: [
       {name:'name', label:'الاسم', type:'text', required:true},
+      {name:'type', label:'نوع العامل', type:'select', options:[{value:'daily',label:'باليومية (متغير)'},{value:'fixed',label:'ثابت'}]},
       {name:'phone', label:'التليفون', type:'text'},
       {name:'wage', label:'أجر اليوم (ج.م)', type:'number'},
       {name:'note', label:'ملاحظات', type:'textarea'}
@@ -598,7 +603,6 @@ function workerForm(existing){
       if(saveDB()){ closeSheet(); render(false); toast('اتحفظ'); }
     },
     onDelete: existing? ()=>{
-      if(!confirm('هيتحذف العامل مع حضوره ودفعاته. تكمل؟')) return;
       DB.workers = DB.workers.filter(x=>x.id!==existing.id);
       DB.att = DB.att.filter(x=>x.workerId!==existing.id);
       DB.pay = DB.pay.filter(x=>x.workerId!==existing.id);
@@ -622,7 +626,6 @@ function itemForm(existing){
       if(saveDB()){ closeSheet(); render(false); toast('اتحفظ'); }
     },
     onDelete: existing? ()=>{
-      if(!confirm('هيتحذف الصنف مع حركاته. تكمل؟')) return;
       DB.items = DB.items.filter(x=>x.id!==existing.id);
       DB.moves = DB.moves.filter(x=>x.itemId!==existing.id);
       if(saveDB()){ closeSheet(); render(false); toast('اتحذف'); }
@@ -693,7 +696,6 @@ function farmForm(existing){
       if(saveDB()){ closeSheet(); render(false); toast('اتحفظ'); }
     },
     onDelete: existing? ()=>{
-      if(!confirm('هتتحذف المزرعة، والقطع اللي فيها هتفضل موجودة من غير مزرعة. تكمل؟')) return;
       DB.farms = DB.farms.filter(x=>x.id!==existing.id);
       if(saveDB()){ closeSheet(); render(false); toast('اتحذفت'); }
     } : null
@@ -743,22 +745,23 @@ function importFile(file){
     try{
       const d = JSON.parse(String(rd.result));
       if(!d || typeof d!=='object' || !d.v) throw new Error('bad');
-      if(!confirm('هيتم استبدال البيانات اللي على الجهاز باللي في الملف. تكمل؟')) return;
-      const base = blank();
-      Object.keys(base).forEach(k=>{ if(d[k]===undefined) d[k]=base[k]; });
-      DB = d;
-      if(saveDB()){ render(false); toast('اتسترجعت البيانات'); }
+      askConfirm('هيتم استبدال البيانات اللي على الجهاز باللي في الملف. تكمل؟', function(){
+        const base = blank();
+        Object.keys(base).forEach(k=>{ if(d[k]===undefined) d[k]=base[k]; });
+        DB = d;
+        if(saveDB()){ render(false); toast('اتسترجعت البيانات'); }
+      }, 'أيوه، استرجع');
     }catch(err){ toast('الملف مش نسخة احتياطية صالحة'); }
   };
   rd.readAsText(file);
 }
 function wipe(){
-  if(!confirm('هيتم مسح كل البيانات من على الجهاز نهائي. متأكد؟')) return;
-  if(!confirm('آخر تأكيد: مفيش رجوع بعد كده. تكمل؟')) return;
-  DB = blank();
-  saveDB();
-  render(true);
-  toast('اتمسحت كل البيانات');
+  askConfirm('هيتم مسح كل البيانات من على الجهاز نهائي، ومفيش رجوع. نزّل نسخة احتياطية الأول لو محتاجها.', function(){
+    DB = blank();
+    saveDB();
+    render(true);
+    toast('اتمسحت كل البيانات');
+  }, 'أيوه، امسح كل حاجة');
 }
 
 /* ---------- الأحداث ---------- */
@@ -792,6 +795,11 @@ document.addEventListener('click', function(e){
   if(act==='editFarm'){ const f=byId(DB.farms,id); if(f) farmForm(f); return; }
   if(act==='addPlot'){ plotForm(null,{farmId:id||''}); return; }
   if(act==='editPlot'){ const p=byId(DB.plots,id); if(p) plotForm(p); return; }
+  if(act==='addTask'){ taskForm(null); return; }
+  if(act==='openTask'){ openTask(id); return; }
+  if(act==='editTask'){ const t=byId(DB.tasks,id); closeSheet(); if(t) taskForm(t); return; }
+  if(act==='doneFor'){ closeSheet(); doneForm(null,{taskId:id}); return; }
+  if(act==='editDone'){ const d=byId(DB.done,id); if(d) doneForm(d); return; }
   if(act==='export'){ exportBackup(); return; }
   if(act==='wipe'){ wipe(); return; }
   if(act==='install'){ doInstall(); return; }
@@ -842,7 +850,7 @@ function boot(){
   window.addEventListener('offline', upd);
   upd();
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('sw.js?v=4').then(()=>{}).catch(()=>{});
+    navigator.serviceWorker.register('sw.js?v=5').then(()=>{}).catch(()=>{});
   }
   if(location.hash==='#/backup') showInstall();
   window.addEventListener('hashchange', function(){
@@ -854,3 +862,131 @@ function boot(){
 }
 window.addEventListener('load', boot);
 if(document.readyState==='complete' || document.readyState==='interactive'){ setTimeout(boot, 0); }
+
+/* ---------- المهام والمنجز ---------- */
+function taskPortion(tid){
+  return DB.done.filter(d=>d.taskId===tid).reduce((s,d)=>s+(d.portion==='half'?0.5:1),0);
+}
+function taskStatus(t){
+  const p=taskPortion(t.id);
+  if(p>=1) return 'done';
+  if(p>0) return 'partial';
+  return 'open';
+}
+function doneRow(d){
+  const w=byId(DB.workers,d.workerId); const t=byId(DB.tasks,d.taskId);
+  return '<button class="row" data-act="editDone" data-id="'+d.id+'">'
+    +'<div class="row-main"><div class="row-title">'+esc(w? w.name:'عامل')
+    +' <span class="badge">'+(d.portion==='half'? 'نص يوم':'يوم')+'</span></div>'
+    +'<div class="row-sub">'+esc((t? t.title:'مهمة')+(d.note? ' · '+d.note:'')+' · '+fmtDate(d.date))+'</div></div>'
+    +'<div class="row-end">'+money(d.wage)+' ج.م</div></button>';
+}
+function tasksSection(){
+  const open=DB.tasks.filter(t=>taskStatus(t)!=='done');
+  const todayDone=DB.done.filter(d=>d.date===today());
+  let h='<div class="sec-h"><h2>المهام</h2><button data-act="addTask">إسناد مهمة</button></div>';
+  if(!open.length && !todayDone.length){
+    return h+'<div class="empty" style="padding:16px"><b>مفيش مهام</b>أسند مهمة لعامل بتاريخ، وسجل كل يوم خلّص فيه إيه.</div>';
+  }
+  if(open.length){
+    h+='<div class="rows">'+open.map(t=>{
+      const st=taskStatus(t);
+      const w=byId(DB.workers,t.workerId);
+      return '<button class="row" data-act="openTask" data-id="'+t.id+'">'
+        +'<div class="row-main"><div class="row-title">'+esc(t.title)
+        +' <span class="badge'+(st==='partial'?' warn':'')+'">'+(st==='partial'? 'شغال عليها':'مفتوحة')+'</span></div>'
+        +'<div class="row-sub">'+esc([(w? w.name:''), (t.plotId? plotLabel(t.plotId):''), fmtDate(t.date)].filter(Boolean).join(' · '))+'</div></div>'
+        +'<div class="row-end">'+(Math.round(taskPortion(t.id)*10)/10)+' يوم</div></button>';
+    }).join('')+'</div>';
+  }
+  if(todayDone.length){
+    h+='<div class="day-h">منجز النهاردة</div><div class="rows">'+todayDone.map(doneRow).join('')+'</div>';
+  }
+  return h;
+}
+function openTask(tid){
+  const t=byId(DB.tasks,tid); if(!t) return;
+  const st=taskStatus(t);
+  const rows=DB.done.filter(d=>d.taskId===tid).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const w=byId(DB.workers,t.workerId);
+  let html=sheetHead(t.title);
+  html+='<div class="kv"><span>العامل</span><b>'+esc(w? w.name:'—')+'</b></div>';
+  html+='<div class="kv"><span>القطعة</span><b>'+esc(t.plotId? plotLabel(t.plotId):'—')+'</b></div>';
+  html+='<div class="kv"><span>تاريخ الإسناد</span><b>'+esc(fmtDate(t.date))+'</b></div>';
+  html+='<div class="kv"><span>الحالة</span><b>'+(st==='done'? 'خلصت':st==='partial'? 'شغال عليها':'لسه مفتوحة')+'</b></div>';
+  html+='<div class="kv"><span>إجمالي المنجز</span><b>'+(Math.round(taskPortion(tid)*10)/10)+' يوم</b></div>';
+  if(t.note) html+='<div class="kv"><span>ملاحظات</span><b>'+esc(t.note)+'</b></div>';
+  html+='<div class="form-actions" style="margin:12px 0">'
+    +'<button type="button" class="btn primary" data-act="doneFor" data-id="'+t.id+'">تسجيل منجز</button>'
+    +'<button type="button" class="btn ghost" data-act="editTask" data-id="'+t.id+'">تعديل المهمة</button></div>';
+  if(rows.length) html+='<div class="day-h">المنجز يوم بيوم</div><div class="rows">'+rows.map(doneRow).join('')+'</div>';
+  else html+='<div class="hint">لسه مفيش منجز متسجل على المهمة دي.</div>';
+  openSheet(html);
+}
+function taskForm(existing){
+  if(!DB.workers.length){ toast('ضيف عامل الأول'); return workerForm(null); }
+  openForm({
+    title: existing? 'تعديل المهمة':'إسناد مهمة',
+    values: existing || {date: today(), workerId: DB.workers[0].id},
+    fields: [
+      {name:'title', label:'المهمة', type:'text', required:true},
+      {name:'workerId', label:'العامل', type:'select', options:DB.workers.map(w=>({value:w.id,label:w.name}))},
+      {name:'date', label:'تاريخ الإسناد', type:'date', required:true},
+      {name:'plotId', label:'القطعة', type:'select', options:plotOptions(true)},
+      {name:'note', label:'ملاحظات', type:'textarea'}
+    ],
+    onSave(v){
+      if(existing){ Object.assign(existing, v); } else { v.id=uid(); DB.tasks.push(v); }
+      if(saveDB()){ closeSheet(); render(false); toast(existing? 'اتعدلت':'اتسندت المهمة'); }
+    },
+    onDelete: existing? ()=>{
+      DB.tasks=DB.tasks.filter(x=>x.id!==existing.id);
+      DB.done=DB.done.filter(d=>d.taskId!==existing.id);
+      if(saveDB()){ closeSheet(); render(false); toast('اتحذفت المهمة'); }
+    } : null
+  });
+}
+function doneForm(existing, opts){
+  opts=opts||{};
+  if(!DB.tasks.length){ toast('أسند مهمة الأول'); return taskForm(null); }
+  const tid = existing? existing.taskId : (opts.taskId || DB.tasks[0].id);
+  const t = byId(DB.tasks, tid);
+  const w = t? byId(DB.workers, t.workerId) : null;
+  const vals = existing
+    ? {date:existing.date, taskId:existing.taskId, portion:existing.portion||'full',
+       wage:(existing.dayWage!==undefined? existing.dayWage : existing.wage), note:existing.note}
+    : {date: today(), taskId: tid, portion:'full', wage: (w && w.wage)? w.wage : ''};
+  openForm({
+    title: existing? 'تعديل المنجز':'تسجيل منجز',
+    values: vals,
+    fields: [
+      {name:'date', label:'تاريخ الشغل', type:'date', required:true},
+      {name:'taskId', label:'المهمة', type:'select', options:DB.tasks.map(x=>({value:x.id, label:x.title+' — '+((byId(DB.workers,x.workerId)||{}).name||'')}))},
+      {name:'portion', label:'المنجز', type:'select', options:[{value:'full',label:'يوم كامل'},{value:'half',label:'نص يوم'}]},
+      {name:'wage', label:'أجر اليوم ده (ج.م)', type:'number'},
+      {name:'note', label:'عمل إيه بالظبط', type:'textarea'}
+    ],
+    onSave(v){
+      const portion = v.portion==='half'? 0.5 : 1;
+      const dayWage = +v.wage||0;
+      const dup = DB.done.find(d=>d.taskId===v.taskId && d.date===v.date && (!existing || d.id!==existing.id));
+      if(dup){ toast('فيه منجز مسجل للمهمة دي في نفس اليوم'); return; }
+      const rec = Object.assign({}, v, {portion:v.portion, dayWage:dayWage, wage: Math.round(dayWage*portion*100)/100});
+      if(existing){ Object.assign(existing, rec); } else { rec.id=uid(); DB.done.push(rec); }
+      if(saveDB()){ closeSheet(); render(false); toast('اتسجل المنجز'); }
+    },
+    onDelete: existing? ()=>{
+      DB.done=DB.done.filter(x=>x.id!==existing.id);
+      if(saveDB()){ closeSheet(); render(false); toast('اتحذف'); }
+    } : null
+  });
+}
+function askConfirm(msg, onYes, yesLabel){
+  openSheet(sheetHead('تأكيد')
+    +'<p style="margin:0 0 16px;font-size:15px;line-height:1.7">'+esc(msg)+'</p>'
+    +'<div class="form-actions">'
+    +'<button type="button" class="btn danger" id="yesBtn">'+esc(yesLabel||'أيوه، كمل')+'</button>'
+    +'<button type="button" class="btn ghost" data-act="close">إلغاء</button>'
+    +'</div>');
+  document.getElementById('yesBtn').onclick=function(){ closeSheet(); onYes(); };
+}
