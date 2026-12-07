@@ -469,7 +469,8 @@ function vBackup(){
   const counts=[
     ['مزارع', DB.farms.length], ['قطع', DB.plots.length], ['عمليات', DB.ops.length],
     ['عمال', DB.workers.length], ['حضور', DB.att.length], ['دفعات', DB.pay.length],
-    ['أصناف مخزن', DB.items.length], ['حركات مخزن', DB.moves.length], ['مصاريف', DB.expenses.length]
+    ['أصناف مخزن', DB.items.length], ['حركات مخزن', DB.moves.length], ['مصاريف', DB.expenses.length],
+    ['مهام', DB.tasks.length], ['منجز مهام', DB.done.length]
   ];
   let h='<div class="card"><div class="sec-h" style="margin-bottom:6px"><h2 style="color:var(--ink);font-size:16px">نسخة احتياطية</h2></div>'
     +'<div class="hint" style="margin-top:0">بياناتك محفوظة على جهازك انت بس. اعمل نسخة احتياطية كل فترة، أو قبل ما تمسح التطبيق أو تغير الموبايل.</div>'
@@ -854,7 +855,7 @@ function boot(){
   window.addEventListener('offline', upd);
   upd();
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('sw.js?v=6').then(()=>{}).catch(()=>{});
+    navigator.serviceWorker.register('sw.js?v=7').then(()=>{}).catch(()=>{});
   }
   if(location.hash==='#/backup') showInstall();
   window.addEventListener('hashchange', function(){
