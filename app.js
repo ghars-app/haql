@@ -28,6 +28,10 @@ function loadDB(){
     const d = JSON.parse(raw);
     const base = blank();
     Object.keys(base).forEach(k=>{ if(d[k]===undefined) d[k]=base[k]; });
+    /* ترحيل: منجز قديم من غير workerId ياخده من المهمة */
+    d.done.forEach(x=>{
+      if(!x.workerId && x.taskId){ const t=byId(d.tasks, x.taskId); if(t) x.workerId=t.workerId; }
+    });
     return d;
   }catch(e){ return blank(); }
 }
@@ -850,7 +854,7 @@ function boot(){
   window.addEventListener('offline', upd);
   upd();
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('sw.js?v=5').then(()=>{}).catch(()=>{});
+    navigator.serviceWorker.register('sw.js?v=6').then(()=>{}).catch(()=>{});
   }
   if(location.hash==='#/backup') showInstall();
   window.addEventListener('hashchange', function(){
@@ -883,9 +887,10 @@ function doneRow(d){
 }
 function tasksSection(){
   const open=DB.tasks.filter(t=>taskStatus(t)!=='done');
-  const todayDone=DB.done.filter(d=>d.date===today());
+  const from=iso(new Date(Date.now()-6*86400000));
+  const recentDone=DB.done.filter(d=>d.date && d.date>=from).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   let h='<div class="sec-h"><h2>المهام</h2><button data-act="addTask">إسناد مهمة</button></div>';
-  if(!open.length && !todayDone.length){
+  if(!open.length && !recentDone.length){
     return h+'<div class="empty" style="padding:16px"><b>مفيش مهام</b>أسند مهمة لعامل بتاريخ، وسجل كل يوم خلّص فيه إيه.</div>';
   }
   if(open.length){
@@ -899,8 +904,13 @@ function tasksSection(){
         +'<div class="row-end">'+(Math.round(taskPortion(t.id)*10)/10)+' يوم</div></button>';
     }).join('')+'</div>';
   }
-  if(todayDone.length){
-    h+='<div class="day-h">منجز النهاردة</div><div class="rows">'+todayDone.map(doneRow).join('')+'</div>';
+  if(recentDone.length){
+    const byDate={};
+    recentDone.forEach(d=>{ (byDate[d.date]=byDate[d.date]||[]).push(d); });
+    h+=Object.keys(byDate).sort().reverse().map(function(dt){
+      return '<div class="day-h">'+(dt===today()? 'منجز النهاردة' : weekdayOf(dt)+' '+fmtDate(dt))+'</div>'
+        +'<div class="rows">'+byDate[dt].map(doneRow).join('')+'</div>';
+    }).join('');
   }
   return h;
 }
@@ -971,7 +981,9 @@ function doneForm(existing, opts){
       const dayWage = +v.wage||0;
       const dup = DB.done.find(d=>d.taskId===v.taskId && d.date===v.date && (!existing || d.id!==existing.id));
       if(dup){ toast('فيه منجز مسجل للمهمة دي في نفس اليوم'); return; }
-      const rec = Object.assign({}, v, {portion:v.portion, dayWage:dayWage, wage: Math.round(dayWage*portion*100)/100});
+      const tk = byId(DB.tasks, v.taskId);
+      const wid = tk? tk.workerId : ((existing&&existing.workerId)||'');
+      const rec = Object.assign({}, v, {workerId:wid, portion:v.portion, dayWage:dayWage, wage: Math.round(dayWage*portion*100)/100});
       if(existing){ Object.assign(existing, rec); } else { rec.id=uid(); DB.done.push(rec); }
       if(saveDB()){ closeSheet(); render(false); toast('اتسجل المنجز'); }
     },
